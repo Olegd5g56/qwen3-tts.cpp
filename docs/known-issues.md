@@ -43,6 +43,7 @@ root cause still there) / **wontfix**.
 | [32](#32) | Live streams bypassed `--max-queue` and ran for clients that had already left | fixed 2026-12-24 |
 | [33](#33) | A field of the wrong type was a 500 with an empty body | fixed 2026-12-24 |
 | [34](#34) | The server ignored SIGTERM as PID 1, so `docker stop` had to kill it | fixed 2026-12-24 |
+| [35](#35) | Reference clips were resampled by linear interpolation, with no low-pass | fixed 2026-12-24 |
 | [—](#rough-edges) | Open rough edges (sampler duplication, env sprawl, no 429, C ABI lag, …) | open |
 
 ---
@@ -1627,3 +1628,37 @@ callback reads, so a synthesis in flight stops within a frame.
 
 `tests/test_server.cpp` covers all three; against the previous binary it fails
 nine of its ten checks.
+
+---
+
+<a id="35"></a>
+## 35. Reference clips were resampled with no low-pass
+
+**Status: fixed** 2026-12-24.
+**Severity:** fidelity to the reference implementation; not shown to be audible
+
+A 44.1 or 48 kHz reference clip was brought to 24 kHz by linear interpolation,
+in two separate copies. With no low-pass, everything above 12 kHz folds back
+into the speech band. The error against a band-limited resampler was -32 dB in
+the median over twelve voices and -16 dB in the worst.
+
+The reference uses `librosa.resample()`, which is soxr at its HQ preset, so
+both copies are now one call to libsoxr with the same preset. Share of
+reference codes that differ from what PyTorch computes from the same file,
+median of twelve voices:
+
+| | first codebook | all sixteen |
+|---|---|---|
+| linear interpolation | 5.0% | 56.0% |
+| soxr | 0.0% | 6.1% |
+
+**Read that with the scale in mind.** The codes are hypersensitive: adding
+-90 dB of noise, which nobody can hear, changes 28% of them in PyTorch itself.
+The generated speech did not measurably move either. Its speaker similarity to
+the original clip differs by less than the seed-to-seed spread, and which side
+wins depends on which embedding is taken as the truth. The change is worth
+having because it removes the largest known difference from the reference in
+the cloning path, not because it was proven to sound better.
+
+`CACHE_VERSION` went to 2, so every voice is re-encoded once on first use.
+Clips already at 24 kHz take no resampling and come out the same.

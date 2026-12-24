@@ -245,7 +245,8 @@ Qwen3TtsVoice * qwen3_tts_voice_from_file(Qwen3Tts * tts, const char * audio_pat
         if (ref_text && ref_text[0]) {
             ok = qwen3_tts::load_audio_file(audio_path, samples, sr);
             if (!ok) tts->last_error = std::string("load_audio_file failed: ") + audio_path;
-            else     qwen3_tts::resample_to_24k(samples, sr);
+            else if (!(ok = qwen3_tts::resample_to_24k(samples, sr)))
+                tts->last_error = std::string("resampling failed: ") + audio_path;
         }
         if (ok) voice = build_voice(tts, samples, embedding, ref_text);
     }
@@ -265,8 +266,11 @@ Qwen3TtsVoice * qwen3_tts_voice_from_samples(Qwen3Tts * tts, const float * sampl
         tts->last_error = "extract_speaker_embedding failed: " + tts->engine.get_error();
     } else {
         std::vector<float> pcm(samples, samples + n_samples);
-        qwen3_tts::resample_to_24k(pcm, sample_rate);
-        voice = build_voice(tts, pcm, embedding, ref_text);
+        if (!qwen3_tts::resample_to_24k(pcm, sample_rate)) {
+            tts->last_error = "resampling failed";
+        } else {
+            voice = build_voice(tts, pcm, embedding, ref_text);
+        }
     }
     AUTORELEASE_END
     return voice;

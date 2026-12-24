@@ -346,10 +346,10 @@ bool load_audio_file(const std::string & path, std::vector<float> & samples,
                      int & sample_rate);
 
 // Utility: Resample in place to the 24 kHz the encoder and the codec expect.
-// Linear interpolation - good enough for a reference clip, and the same
-// resampler every caller must use, or two paths produce different codes from
-// the same file. A no-op when the input is already 24 kHz.
-void resample_to_24k(std::vector<float> & samples, int sample_rate);
+// Every caller must go through this one, or two paths produce different codes
+// from the same file. A no-op when the input is already 24 kHz; false, with
+// the samples untouched, when the rate makes no sense.
+bool resample_to_24k(std::vector<float> & samples, int sample_rate);
 
 // Utility: Load audio from a memory buffer (WAV or MP3, sniffed by magic bytes)
 bool load_audio_bytes(const void * data, size_t len,

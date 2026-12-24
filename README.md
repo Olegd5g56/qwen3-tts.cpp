@@ -57,7 +57,7 @@ cmake -S . -B build -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release # Vulkan
 
 You get `build/qwen3-tts-server` and `build/qwen3-tts-cli`.
 
-Dependencies (Arch names): `mpg123`, `libopusenc`, `lame`, a C++17 compiler,
+Dependencies (Arch names): `mpg123`, `libopusenc`, `lame`, `libsoxr`, a C++17 compiler,
 CMake 3.14+. Vulkan additionally needs the Vulkan SDK.
 
 Two cards that need an extra flag:

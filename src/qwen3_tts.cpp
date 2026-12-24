@@ -23,6 +23,7 @@
 #include <thread>
 
 #include <mpg123.h>
+#include <soxr.h>
 
 #ifdef __APPLE__
 #include <mach/mach.h>
@@ -290,26 +291,6 @@ static void log_memory_usage(const char * label) {
               format_bytes(mem.phys_footprint_bytes).c_str());
 }
 
-static void resample_linear(const float * input, int input_len, int input_rate,
-                            std::vector<float> & output, int output_rate) {
-    double ratio = (double)input_rate / output_rate;
-    int output_len = (int)((double)input_len / ratio);
-    output.resize(output_len);
-    
-    for (int i = 0; i < output_len; ++i) {
-        double src_idx = i * ratio;
-        int idx0 = (int)src_idx;
-        int idx1 = idx0 + 1;
-        double frac = src_idx - idx0;
-        
-        if (idx1 >= input_len) {
-            output[i] = input[input_len - 1];
-        } else {
-            output[i] = (float)((1.0 - frac) * input[idx0] + frac * input[idx1]);
-        }
-    }
-}
-
 Qwen3TTS::Qwen3TTS() = default;
 
 Qwen3TTS::~Qwen3TTS() = default;
@@ -472,12 +453,9 @@ tts_result Qwen3TTS::synthesize_with_voice(const std::string & text,
         return result;
     }
     
-    const int target_rate = 24000;
-    if (ref_sample_rate != target_rate) {
-        log_debug("resampling audio from %d Hz to %d Hz", ref_sample_rate, target_rate);
-        std::vector<float> resampled;
-        resample_linear(ref_samples.data(), (int)ref_samples.size(), ref_sample_rate, resampled, target_rate);
-        ref_samples = std::move(resampled);
+    if (!resample_to_24k(ref_samples, ref_sample_rate)) {
+        result.error_msg = "Failed to resample reference audio: " + reference_audio;
+        return result;
     }
     
     return synthesize_with_voice(text, ref_samples.data(), (int32_t)ref_samples.size(), params);
@@ -584,14 +562,10 @@ bool Qwen3TTS::extract_speaker_embedding(const float * samples, int32_t n_sample
         return false;
     }
 
-    const int target_rate = 24000;
-    std::vector<float> resampled_storage;
-    const float * use_samples = samples;
-    int32_t use_n = n_samples;
-    if (sample_rate != target_rate) {
-        resample_linear(samples, (int)n_samples, sample_rate, resampled_storage, target_rate);
-        use_samples = resampled_storage.data();
-        use_n = (int32_t)resampled_storage.size();
+    std::vector<float> pcm(samples, samples + n_samples);
+    if (!resample_to_24k(pcm, sample_rate)) {
+        error_msg_ = "Failed to resample reference audio";
+        return false;
     }
 
     if (!encoder_loaded_) {
@@ -607,7 +581,7 @@ bool Qwen3TTS::extract_speaker_embedding(const float * samples, int32_t n_sample
         encoder_loaded_ = true;
     }
 
-    if (!audio_encoder_.encode(use_samples, use_n, embedding)) {
+    if (!audio_encoder_.encode(pcm.data(), (int32_t)pcm.size(), embedding)) {
         error_msg_ = "Failed to extract speaker embedding: " + audio_encoder_.get_error();
         return false;
     }
@@ -1526,21 +1500,31 @@ static bool load_mp3_bytes(const void * data, size_t len,
     return ok;
 }
 
-void resample_to_24k(std::vector<float> & samples, int sample_rate) {
-    if (sample_rate == 24000 || sample_rate <= 0 || samples.empty()) return;
-    int64_t new_len = (int64_t)samples.size() * 24000 / sample_rate;
-    std::vector<float> resampled(new_len);
-    for (int64_t i = 0; i < new_len; i++) {
-        float src = (float)i * sample_rate / 24000.0f;
-        int idx = (int)src;
-        float frac = src - idx;
-        if (idx + 1 < (int)samples.size()) {
-            resampled[i] = samples[idx] * (1 - frac) + samples[idx + 1] * frac;
-        } else {
-            resampled[i] = samples[std::min(idx, (int)samples.size() - 1)];
-        }
+// Same resampler and quality preset as the reference: librosa.resample()
+// defaults to soxr_hq. It has to be band-limited - linear interpolation folds
+// everything above 12 kHz of a 44.1 kHz clip back into the speech band
+// (docs/known-issues.md #35).
+bool resample_to_24k(std::vector<float> & samples, int sample_rate) {
+    constexpr int target_rate = 24000;
+    if (sample_rate == target_rate || samples.empty()) return true;
+    if (sample_rate <= 0) {
+        log_error("cannot resample audio with a sample rate of %d", sample_rate);
+        return false;
     }
-    samples = std::move(resampled);
+    const double ratio = (double) target_rate / sample_rate;
+    std::vector<float> out((size_t) std::ceil((double) samples.size() * ratio));
+    const soxr_quality_spec_t quality = soxr_quality_spec(SOXR_HQ, 0);
+    size_t n_out = 0;
+    if (soxr_error_t err = soxr_oneshot(sample_rate, target_rate, 1,
+                                        samples.data(), samples.size(), nullptr,
+                                        out.data(), out.size(), &n_out,
+                                        nullptr, &quality, nullptr)) {
+        log_error("resampling from %d Hz failed: %s", sample_rate, soxr_strerror(err));
+        return false;
+    }
+    out.resize(n_out);
+    samples = std::move(out);
+    return true;
 }
 
 // Audio file loading - dispatches to format-specific loaders based on file extension

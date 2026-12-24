@@ -51,6 +51,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(MPG123  REQUIRED IMPORTED_TARGET libmpg123)
 pkg_check_modules(OPUSENC REQUIRED IMPORTED_TARGET libopusenc)
 pkg_check_modules(LAME    REQUIRED IMPORTED_TARGET lame)
+pkg_check_modules(SOXR    REQUIRED IMPORTED_TARGET soxr)
 
 # Server dependencies (header-only, fetched at configure time)
 option(QWEN3_TTS_SERVER "Build the OpenAI-compatible TTS server" ON)
@@ -201,6 +202,7 @@ target_link_libraries(qwen3_tts PUBLIC
 )
 target_link_libraries(qwen3_tts PRIVATE
     PkgConfig::MPG123
+    PkgConfig::SOXR
 )
 # OPUSENC + LAME are PUBLIC because the streamer types declared in
 # audio_streamers.h embed lame_t / OggOpusEnc* members, so any consumer

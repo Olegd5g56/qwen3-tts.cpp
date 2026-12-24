@@ -16,7 +16,9 @@ namespace qwen3_tts {
 namespace {
 
 constexpr char     CACHE_MAGIC[8] = {'Q','3','T','V','O','I','C','E'};
-constexpr uint32_t CACHE_VERSION  = 1;
+// 2: reference clips go through soxr instead of linear interpolation, so the
+// embeddings and codes in a version 1 file are not what we would compute now.
+constexpr uint32_t CACHE_VERSION  = 2;
 constexpr const char * CACHE_FILE = "cache.bin";
 
 #pragma pack(push, 1)
@@ -266,7 +268,10 @@ bool VoiceStore::load_voice_locked(const std::string & id, voice_entry & out,
                 error = "load_audio_file failed";
                 return false;
             }
-            resample_to_24k(samples, sr);
+            if (!resample_to_24k(samples, sr)) {
+                error = "resampling failed";
+                return false;
+            }
             if (!tts->encode_speech_codes(samples.data(), (int32_t)samples.size(),
                                             v.ref_codes, v.n_ref_frames)) {
                 error = "encode_speech_codes failed: " + tts->get_error();
@@ -475,7 +480,10 @@ bool VoiceStore::create(const std::string & id, const std::string & audio_bytes,
 
         if (!v.ref_text.empty()) {
             std::vector<float> ref_samples = samples;
-            resample_to_24k(ref_samples, sample_rate);
+            if (!resample_to_24k(ref_samples, sample_rate)) {
+                error = "resampling failed";
+                return false;
+            }
             if (!tts->encode_speech_codes(ref_samples.data(), (int32_t)ref_samples.size(),
                                             v.ref_codes, v.n_ref_frames)) {
                 error = "encode_speech_codes failed: " + tts->get_error();

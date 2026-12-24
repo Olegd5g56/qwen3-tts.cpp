@@ -66,6 +66,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config \
         ca-certificates \
         libmpg123-dev \
+        libsoxr-dev \
         libopusenc-dev \
         libmp3lame-dev \
         libopus-dev \
@@ -92,6 +93,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
         libmpg123-0 \
+        libsoxr0 \
         libopusenc0 \
         libmp3lame0 \
         libopus0 \
