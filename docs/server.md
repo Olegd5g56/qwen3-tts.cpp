@@ -42,12 +42,18 @@ cached in `~/.cache/huggingface/`) or a local `-m talker.gguf -v vocoder.gguf`.
 second request waits for the first — tens of seconds on long text. One in
 progress plus `--max-queue` waiting is admitted; past that the server answers
 `429` with `Retry-After` rather than accepting work it will finish long after
-the caller has given up. `--max-queue 0` restores unbounded queueing; do that
-only if your client does not retry, because a refused request is a lost one.
+the caller has given up. Live streams count the same as one-shot requests.
+`--max-queue 0` restores unbounded queueing; do that only if your client does
+not retry, because a refused request is a lost one.
 
 **A client that hangs up stops the work.** The connection is polled while
 synthesis runs, and a dropped client aborts generation instead of burning the
-GPU for nobody. The same check covers time spent queued.
+GPU for nobody. A live stream notices at its next batch instead. Both check
+again after waiting in the queue, before any work starts.
+
+**SIGTERM and SIGINT stop it cleanly.** The running synthesis is aborted,
+one-shot requests still in progress or waiting get `503`, live streams are cut
+off, and the process exits 0. A second signal exits at once.
 
 **The port opens before the voice library is warm.** Voices encode on demand,
 so requests work immediately; the first call for a not-yet-warmed voice pays
@@ -99,6 +105,9 @@ repeatable output use a low temperature and a fixed `--seed`.
 `language` applies to the whole request — there is no per-clause markup. Set it
 to the carrier language; Latin names and embedded foreign sentences ride along
 fine.
+
+A field of the wrong type is a `400` that names it. That includes `null`: to
+get a default, leave the field out.
 
 PCM is 24 kHz mono S16LE. MP3 is LAME VBR `-V 4` (~70 kbps mono, fixed — the
 OpenAI spec has no bitrate knob).

@@ -330,6 +330,16 @@ if(QWEN3_TTS_SERVER)
         httplib::httplib
         nlohmann_json::nlohmann_json
     )
+
+    # Talks HTTP to the server binary, so it links the client side only.
+    add_executable(test_server
+        tests/test_server.cpp
+    )
+    target_link_libraries(test_server PRIVATE
+        httplib::httplib
+        nlohmann_json::nlohmann_json
+        Threads::Threads
+    )
 endif()
 
 # Install targets
@@ -386,6 +396,13 @@ add_test(NAME cli_test
     COMMAND test_cli $<TARGET_FILE:qwen3-tts-cli>
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
+if(QWEN3_TTS_SERVER)
+    add_test(NAME server_test
+        COMMAND test_server $<TARGET_FILE:qwen3-tts-server>
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    set_tests_properties(server_test PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 
 # The reference tests need model ggufs and binary dumps from the original
 # Python implementation, none of which are in the repo. Without them the tests

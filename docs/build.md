@@ -86,8 +86,9 @@ Python implementation, which are not in the repo;
 | `streaming_parity_test` | model | streaming decode == one-shot decode |
 | `c_api_test` | model | the C ABI: ICL, streaming, voice caching, struct-size guard |
 | `cli_test` | model | the CLI binary end to end: cloning, streaming, seeds, output formats, argument refusal |
+| `server_test` | model | the server binary: queue limit, abandoned requests, malformed fields, SIGTERM |
 
-All six are green on every backend. Anything red is new. **ctest is the whole
+All seven are green on every backend. Anything red is new. **ctest is the whole
 automated suite** — `scripts/run_all_tests.sh` used to be advertised here as a
 wider sweep and was deleted on 2026-08-31, having quietly skipped itself for
 months (`known-issues.md`, open rough edges).

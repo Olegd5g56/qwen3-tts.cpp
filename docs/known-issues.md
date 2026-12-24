@@ -40,6 +40,9 @@ root cause still there) / **wontfix**.
 | [29](#29) | Streamed audio differed from one-shot — the test was wrong, not the code | fixed 2026-08-31 |
 | [30](#30) | Vulkan on NVIDIA died on the first frame — an index view four bytes in | fixed 2026-08-31 |
 | [31](#31) | `QWEN3_TTS_FORCE_CPU=1` could not clone a voice — #28 again, other end | fixed 2026-08-31 |
+| [32](#32) | Live streams bypassed `--max-queue` and ran for clients that had already left | fixed 2026-12-24 |
+| [33](#33) | A field of the wrong type was a 500 with an empty body | fixed 2026-12-24 |
+| [34](#34) | The server ignored SIGTERM as PID 1, so `docker stop` had to kill it | fixed 2026-12-24 |
 | [—](#rough-edges) | Open rough edges (sampler duplication, env sprawl, no 429, C ABI lag, …) | open |
 
 ---
@@ -1570,3 +1573,57 @@ path and every voice a deployment has cached keeps decoding the same.
 Neither this nor #28 would have surfaced without running the sweep on a
 backend nobody was using.
 
+---
+
+<a id="32"></a>
+## 32. Live streams bypassed `--max-queue` and ran for clients that had left
+
+**Status: fixed** 2026-12-24.
+
+Eight simultaneous requests with the default limit of 2: one-shot gave 3 × 200
+and 5 × 429, live streams gave 8 × 200. The slot was released when the handler
+returned, but a live stream synthesizes *after* that, inside httplib's content
+provider, so it was never counted while it was working or waiting.
+
+Past 15 waiting streams this also took `/health` down: each one holds an
+httplib worker thread, and with none left a probe timed out at 5 s.
+
+**Fix:** the slot is reference-counted and travels with the provider, so it is
+released when the response is destroyed.
+
+Same path, second bug: a stream whose client hung up while queued was still
+started, and only stopped when its first batch failed to send. It now checks
+the connection once, after it gets the model and before it does any work.
+
+---
+
+<a id="33"></a>
+## 33. A field of the wrong type was a 500 with an empty body
+
+**Status: fixed** 2026-12-24.
+
+`"instructions": null` is enough. `json::value()` returns the default only when
+the key is absent; when it is present with another type it throws, and httplib
+turns an escaped exception into a bare 500. The client saw a server fault with
+no message for what was its own malformed request.
+
+Types are now checked up front and answered with a 400 that names the field.
+`null` is refused rather than read as "use the default".
+
+---
+
+<a id="34"></a>
+## 34. The server ignored SIGTERM as PID 1
+
+**Status: fixed** 2026-12-24.
+
+`docker stop` took 11.7 s: the 10 s grace period, then SIGKILL. The server had
+no signal handler, which on a host means the default action kills it, but in a
+container it is PID 1, and the kernel discards signals PID 1 has not asked for.
+The tidy shutdown code after `listen()` had therefore never run anywhere.
+
+SIGTERM and SIGINT now close the listening socket and raise a flag the abort
+callback reads, so a synthesis in flight stops within a frame.
+
+`tests/test_server.cpp` covers all three; against the previous binary it fails
+nine of its ten checks.
