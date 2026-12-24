@@ -31,7 +31,7 @@
 #     mean, so one slow run cannot move the row. Until 2026-08-27 this had a
 #     specific thing to out-vote: the server rounded every request UP to a
 #     multiple of 200 ms (its disconnect watcher was joined on the way out
-#     while still inside a sleep_for). That is fixed - see optimization.md,
+#     while still inside a sleep_for). That is fixed - see history/optimization-log.md,
 #     "The server added 200 ms to every request" - but EVERY ROW WRITTEN
 #     BEFORE THE FIX CARRIES IT and reads in 0.2 s steps. The first rows
 #     without it are noted "watcher join no longer waits out its 200ms sleep

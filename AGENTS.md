@@ -9,15 +9,28 @@ Coding conventions and architecture guide for AI agents working on this codebase
 ### Where documentation goes
 
 **The README is for a human who wants this running.** Shortest path to a
-working server, the few variations most people need (which card, which model,
-how to clone a voice), and links onward. Nothing else: no reference tables, no
-rationale, no measurements. If something in it can be cut without making the
-first run harder, cut it and link to the doc that owns it.
+working server, the few variations most people need, and links onward. No
+reference tables, no rationale, no measurements. If something in it can be cut
+without making the first run harder, cut it and link to the doc that owns it.
 
-Everything else lives under `docs/`, and every doc there has one job — listed
-in the tree below. Material goes where its job says. When a new fact does not
-fit any of them, that is a signal to check whether it belongs in the repo at
-all before inventing a tenth file.
+| doc | its one job |
+|---|---|
+| `docs/architecture.md` | the pipeline end to end. **Read this first** |
+| `docs/server.md` | operating manual: flags, endpoints, voices, CLI, env knobs |
+| `docs/build.md` | build options, Docker, tests |
+| `docs/models.md` | variants, conversion, re-quantising |
+| `docs/quantisation.md` | which weight type, and why |
+| `docs/optimization.md` | where the time goes, what was ruled out, the speed protocol |
+| `docs/streaming_design.md` | how the streaming vocoder works |
+| `docs/known-issues.md` | what is open, and the index of every issue number |
+| `docs/ggml-notes.md` | findings in ggml itself, and our patches to it |
+| `docs/tensor_mapping.md` | HF to GGUF tensor names |
+| `docs/history/` | closed issues and finished experiments, word for word |
+
+**The docs above say what is true now; `history/` says how we found out.** When
+an issue closes or an experiment ends, move the full text to `history/` and
+leave the conclusion behind. Do not edit history except to append a dated
+update. A fact that fits no doc's job probably does not belong in the repo.
 
 ## Repository Structure
 
@@ -71,21 +84,8 @@ qwen3-tts.cpp/
   reference/                    # Generated reference dumps, entirely gitignored
   voices/                       # Default --voices-dir, per-id sample.{wav,mp3,txt}
                                 # + cache.bin (encoded embedding + ref codes)
-  docs/                         # Every doc has one job — put material where its
-                                # job says, not wherever it was written:
-                                # + architecture.md: the pipeline end to end,
-                                #   read this first
-                                # + server.md: operating manual — flags,
-                                #   endpoints, voices, CLI, env knobs
-                                # + build.md: build options, Docker, tests
-                                # + models.md: variants, conversion, quantising
-                                # + quantisation.md: which weight type, and why
-                                # + optimization.md: what was measured, what was
-                                #   ruled out, and the speed protocol
-                                # + streaming_design.md: streaming vocoder design
-                                # + known-issues.md: running bug log, append to it
-                                # + ggml-notes.md: findings in ggml itself
-                                # + tensor_mapping.md: HF -> GGUF tensor names
+  docs/                         # Every doc has one job, see below
+    history/                    # Closed issues and old experiments, verbatim
   CMakeLists.txt
 ```
 
@@ -208,7 +208,7 @@ The TTS transformer has two sub-models:
    - **Hidden size differs by variant: 0.6B is 1024, 1.7B is 2048** (FFN 3072 /
      6144). Everything downstream of the talker inherits this, including the
      speaker embedding — which is why a voice library encoded by one variant is
-     not readable by the other (see `docs/known-issues.md` 2).
+     not readable by the other (`docs/known-issues.md` #2).
    - Input: prefill embedding or step embedding (float32, `[1, hidden_size]`)
    - Output: hidden states + codec logits via `codec_head`
 
@@ -329,82 +329,34 @@ hand — it needs the `qwen_tts` Python environment.
   struct for layout stability, documented at both declarations.
 - Top-level CMake expects vendored GGML at `./ggml`
 
-## Performance Profile
+## Performance
 
-Whole request, `scripts/bench_speed.sh`, `bench_ru.txt`, 1.7B Q8_0, median of
-nine, seed pinned, 2026-08-31. Compare ms/frame across backends, seconds only
-within one:
+Numbers, open items and dead ends are in `docs/optimization.md`. What to carry
+in your head while editing:
 
-| backend | wall | ms/frame |
-|---|---|---|
-| **Vulkan, RX 6800 XT** | **6.38 s** | **13.03** |
-| ROCm, RX 6800 XT | 7.35 s | 14.98 |
-| CUDA, GTX 1660 SUPER | 13.91 s | 27.49 |
-| Vulkan, GTX 1660 SUPER | 16.16 s | 30.61 |
-| CPU, Ryzen 7 5700X, 4 / 8 threads | 64.56 / 62.63 s | 133.17 / 123.56 |
-
-Inside generation, Vulkan, 490 frames: talker forward 5.0 ms/frame, code
-predictor 6.1, total 11.2.
-
-- **Which backend to prefer is a property of the card, not the backend.** Vulkan
-  beats ROCm by 13% on the 6800 XT; CUDA beats Vulkan by 10% on the 1660 SUPER.
-  Never write "Vulkan is faster" without naming the card.
-- **The 0.6B is only 19-26% faster than the 1.7B on a GPU** despite 2.8x fewer
-  parameters, because both have **28 layers** and the 0.6B only halves the
-  hidden size: the dispatch count per frame is identical and only each matmul
-  shrinks. The CPU, which actually pays for the FLOPs, collects 1.70x on
-  generation against the GPU's 1.28x. Reach for the 0.6B for VRAM, not latency.
-
-- **Generation is the whole cost of a request** — the vocoder is 5-7x smaller
-  since the `conv_transpose` rewrite. Within it the code predictor is the
-  larger line, because it runs five layers fifteen times a frame where the
-  talker runs twenty-eight once. It costs the same on the 0.6B and the 1.7B.
-- **It is dispatch- and sync-bound, not bandwidth-bound.** The earlier claim
-  that the code predictor was "~70% weight-read bandwidth" is **retracted**:
-  three concurrent synths each slow by only 1.48x while throughput rises to
-  2.0x, and the 6800 XT beats the 1660 SUPER by 1.56x while holding 3.5x its
-  bandwidth. Roughly 2000 GPU dispatches a frame, none of them large.
-  Consequence for anyone optimising here: **a win is usually a driver-overhead
-  win, so it is large on Vulkan, small on CUDA and zero on CPU — A/B it on
-  every backend before calling it a win.**
-- **Quantising the code predictor** works and is worth 6.6% end-to-end. It was
-  rejected because it coarsens fine acoustic detail audibly; that verdict
-  stands.
-- **The vocoder's transposed convolutions do not use `ggml_conv_transpose_1d`.**
-  They are `mul_mat` + `col2im_1d`, with the weights repacked at load from
-  `[K, OC, IC]` to `[IC, K*OC]` — 2.3-4.5x faster than the op on every backend
-  measured, and the op never reached the GPU anyway (`supports_op` wants F32 on
-  both inputs, the weights are F16). Do not "simplify" it back to the op.
-  `QWEN3_TTS_CONV_T_GEMM=0` restores it for comparison.
-- `IM2COL` is 1.7% of decode, so anything premised on avoiding im2col is not
-  worth doing for this model.
-- Vocoder decode runs on a worker thread concurrently with generation
-  (`decode_pipeline` in `qwen3_tts.cpp`), gated per backend. It was worth ~7%
-  when decode was 12.9 ms/frame; at 4.29 there is much less left to hide, and
-  that share has not been re-measured. On Vulkan two instances cannot run at
-  once and it must stay off. `QWEN3_TTS_PIPELINE=1/0` overrides.
+- **Generation is the whole cost of a request**, and it is bound by dispatches
+  and syncs: ~2000 a frame, none large. A win is usually a driver-overhead win,
+  so it is large on Vulkan, small on CUDA and zero on the CPU. **A/B it on every
+  backend before calling it one.**
+- **Which backend is faster is a property of the card.** Vulkan wins on the
+  RX 6800 XT, CUDA on the GTX 1660 SUPER. Never write "Vulkan is faster" without
+  naming the card.
+- **The 0.6B is a VRAM choice**, only 19-26% faster on a GPU.
+- **Compare seconds inside one configuration, ms/frame across backends or weight
+  types**, always with a fixed `--seed`. `--temperature 0` is unstable on this
+  model and is never the way to get a repeatable run.
+- **The vocoder's transposed convolutions are `mul_mat` + `col2im_1d`, not
+  `ggml_conv_transpose_1d`.** 1.7-4.5x faster, and the op never reached the GPU.
+  Do not "simplify" it back.
 - Attention graphs view only the populated part of the KV cache
-  (`QWEN3_TTS_KV_STEP` granularity). Viewing the full `MAX_AUDIO_TOKENS`-sized
-  cache used to make flash-attn 31% of generation.
-- Peak VRAM: ~3.2 GB for the 1.7B, ~2.1 GB for the 0.6B — with `q8_0` weights.
-  `bf16` doubles the weight bytes and the 1.7B then does not fit in a 6 GB card
-  (`known-issues.md` #22); `q4_0` is ~30% smaller than q8_0 and 13% faster.
-- Speaker embeddings are hidden-size wide, so a voices directory is tied to one
-  model variant.
+  (`QWEN3_TTS_KV_STEP` granularity). Viewing all of it was 31% of generation.
+- The vocoder runs on a worker thread, overlapped with generation, on CUDA, ROCm
+  and Metal. On Vulkan that wins nothing, so one-shot requests decode after
+  generation there. `QWEN3_TTS_PIPELINE=1/0` overrides.
+- Quantising the code predictor further is worth 6.6% and was rejected by ear.
+  That verdict stands.
+- Peak VRAM at `q8_0`: ~3.2 GB for the 1.7B, ~2.1 GB for the 0.6B. `bf16` does
+  not fit a 6 GB card at 1.7B (`known-issues.md` #22).
 
-See `docs/optimization.md` for the full breakdown, the list of approaches that
-were tried and ruled out, and the measurement protocol. Two pitfalls worth
-carrying in your head: **compare whole-request seconds inside one
-configuration** (with the seed pinned, which is what makes them mean anything)
-and **ms/frame only across backends or weight types**, where the frame counts
-differ by construction — an older version of this line had that backwards. And
-`--temperature 0` is unstable on this model, so it is never the way to get a
-repeatable run; a fixed `--seed` is.
-
-## Historical Performance Profile
-
-Superseded numbers live in `docs/optimization.md`, which records why each old
-conclusion changed. Do not re-derive advice from them. In particular, **every
-figure measured before 2026-08-24 described a build whose vocoder ran on the
-CPU** — including the "vocoder is the wall, write a conv1d kernel" conclusion,
-which is retracted.
+**A number measured before 2026-08-24 described a vocoder running on the CPU.**
+Do not derive advice from it.

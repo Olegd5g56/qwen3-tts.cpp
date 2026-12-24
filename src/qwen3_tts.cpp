@@ -44,9 +44,9 @@ namespace {
 // Overlapping the vocoder with generation needs two backend instances to make
 // progress on the device at the same time. That holds for CUDA, ROCm/HIP (the
 // same code path, hipified) and Metal, where each instance owns its own
-// stream/queue. The Vulkan backend serialises the two instances instead and
-// ends up slower than running them one after the other, so it stays on the
-// sequential path. Force either way with QWEN3_TTS_PIPELINE=1/0.
+// stream/queue. On Vulkan it works too but gains nothing, so one-shot requests
+// stay on the sequential path there (docs/known-issues.md #5). Force either way
+// with QWEN3_TTS_PIPELINE=1/0.
 bool pipeline_supported(const std::string & backend_name) {
     const int forced = env().pipeline;
     if (forced >= 0) {
