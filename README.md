@@ -17,7 +17,8 @@ voice library, plus a one-shot CLI.
 ## Run it
 
 Three steps: build, start, ask it to speak. Models download themselves on the
-first launch (into `~/.cache/huggingface/`).
+first launch (into `~/.cache/huggingface/`), which needs the `hf` command:
+`pip install -U huggingface_hub`.
 
 ```bash
 git clone https://github.com/Olegd5g56/qwen3-tts.cpp.git
@@ -36,17 +37,15 @@ cmake --build build -j$(nproc)
 curl -X POST http://localhost:8080/v1/audio/speech \
   -H 'Content-Type: application/json' \
   -d '{"input": "Hello from qwen3-tts.cpp", "language": "en"}' \
-  --output hello.wav
+  --output hello.mp3
 ```
 
 That is the whole happy path. Everything below is the variations.
 
 ### Build for your card
 
-Swap the one flag. On NVIDIA prefer CUDA — it is faster than Vulkan on the same
-card and it overlaps the vocoder with generation. **On an AMD RDNA2 card try
-both**: Vulkan measured 13% faster than ROCm on an RX 6800 XT, because ROCm's
-overlap no longer hides much. See [docs/optimization.md](docs/optimization.md).
+Swap the one flag. On NVIDIA take CUDA. **On AMD try both**: Vulkan measured 13%
+faster than ROCm on an RX 6800 XT.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release                  # CPU
@@ -63,7 +62,8 @@ CMake 3.14+. Vulkan additionally needs the Vulkan SDK.
 Two cards that need an extra flag:
 
 - **CUDA** — `-DCMAKE_CUDA_ARCHITECTURES=` your architecture (75 Turing,
-  86 Ampere, 89 Ada, 120 Blackwell). CUDA 13 also needs GCC ≤ 15:
+  86 Ampere, 89 Ada, 120 Blackwell). If nvcc says `unsupported GNU version`, your
+  GCC is newer than your CUDA knows: point it at an older one with
   `-DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-15`.
 - **ROCm on gfx1030** — `-DAMDGPU_TARGETS=gfx1030
   -DCMAKE_HIP_ARCHITECTURES=gfx1030 -DCMAKE_PREFIX_PATH=/opt/rocm`, and point
@@ -104,12 +104,14 @@ voices/
 ```
 
 ```bash
-./build/qwen3-tts-server -m ./models --voices-dir ./voices ...
+./build/qwen3-tts-server --voices-dir ./voices \
+    --hf-repo   khimaros/Qwen3-TTS-12Hz-0.6B-Base-GGUF:Q8_0 \
+    --hf-repo-v khimaros/Qwen3-TTS-Tokenizer-12Hz-GGUF:F16
 
 curl -X POST http://localhost:8080/v1/audio/speech \
   -H 'Content-Type: application/json' \
   -d '{"input": "Now in Alice'\''s voice.", "voice": "alice", "language": "en"}' \
-  --output alice.wav
+  --output alice.mp3
 ```
 
 `sample.txt` must be the exact transcript of `sample.mp3`. Without it the
@@ -125,8 +127,9 @@ Voice uploads over HTTP, the CLI, and the rest of the library rules are in
 ./build/qwen3-tts-cli -m ./models -t "Hello!" -o hello.wav
 ```
 
-The output format follows the extension (`.wav`, `.mp3`, `.opus`). Full CLI
-reference: [docs/server.md](docs/server.md#cli).
+`./models` is a directory with the two GGUF files in it. The output format
+follows the extension (`.wav`, `.mp3`, `.opus`). Full CLI reference:
+[docs/server.md](docs/server.md#cli).
 
 ## Which model to download
 
@@ -139,7 +142,7 @@ reference: [docs/server.md](docs/server.md#cli).
 Take **Base** unless you know you want the others — it is the one that clones
 voices, and the voice library is disabled at startup without it.
 
-**1.7B** sounds better; **0.6B** is ~11% faster per frame and needs ~1 GB less
+**1.7B** sounds better; **0.6B** is about 20-25% faster and needs ~1 GB less
 memory. Peak VRAM is ~3.2 GB for the 1.7B and ~2.1 GB for the 0.6B, everything
 resident. **Q8_0** is the weight type to take; the reasoning, and what the
 4-bit types cost, are in [docs/quantisation.md](docs/quantisation.md).
@@ -151,12 +154,13 @@ Converting a checkpoint yourself: [docs/models.md](docs/models.md).
 
 - The server answers `429` — one request is synthesized at a time; see
   [docs/server.md](docs/server.md).
-- Speech ends early, or the tail turns to noise — a known model-level runaway;
-  [docs/known-issues.md](docs/known-issues.md) #11.
-- It generates noise from the first frame — an F16 talker. Use Q8_0;
-  [docs/known-issues.md](docs/known-issues.md) #16.
+- Speech ends early, or the tail turns to noise — if it is one voice, check that
+  its `sample.txt` has every word that is spoken. Otherwise it is a
+  [known runaway](docs/known-issues.md#11) of the model.
+- It generates noise from the first frame — an F16 talker.
+  [Use Q8_0](docs/quantisation.md#why-f16-is-not-a-safe-default).
 - Cloning sounds nothing like the reference — `sample.txt` is missing or does
-  not match the audio; [docs/known-issues.md](docs/known-issues.md) #23.
+  [not match the audio](docs/server.md#voice-library).
 
 ## Documentation
 
@@ -167,17 +171,13 @@ Converting a checkpoint yourself: [docs/models.md](docs/models.md).
 | [docs/models.md](docs/models.md) | Model variants, converting and quantising a checkpoint yourself |
 | [docs/architecture.md](docs/architecture.md) | How the pipeline fits together — read this first if you intend to change code |
 | [docs/quantisation.md](docs/quantisation.md) | Which weight type to use, decided by listening |
-| [docs/optimization.md](docs/optimization.md) | Performance: what was measured, what worked, what was ruled out |
+| [docs/optimization.md](docs/optimization.md) | Performance: where the time goes, what was ruled out, how to measure |
 | [docs/streaming_design.md](docs/streaming_design.md) | How the streaming vocoder and live-stream path work |
-| [docs/known-issues.md](docs/known-issues.md) | Running log of bugs and rough edges, open and closed |
+| [docs/known-issues.md](docs/known-issues.md) | What is open, and the index of every issue number |
+| [docs/history/](docs/history/) | Closed issues and finished experiments, in full |
 | [docs/ggml-notes.md](docs/ggml-notes.md) | Findings in ggml itself |
 | [docs/tensor_mapping.md](docs/tensor_mapping.md) | HF checkpoint tensor names → GGUF names |
 | [AGENTS.md](AGENTS.md) | Conventions for working on the code |
-
-Speed is tracked in `benchmarks/speed.tsv`, one committed row per measured
-configuration; `scripts/bench_speed.sh` writes them. The protocol, and how to
-compare two rows honestly, is in
-[docs/optimization.md](docs/optimization.md#tracking-speed-across-commits).
 
 ## Acknowledgments
 

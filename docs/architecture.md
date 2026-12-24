@@ -6,7 +6,7 @@ between requests.
 
 This file is the map. It does not carry measurements (`optimization.md`), bugs
 (`known-issues.md`), ggml-side findings (`ggml-notes.md`), the streaming
-derivation (`streaming_design.md`), weight-type advice (`quantisation.md`), or
+vocoder in detail (`streaming_design.md`), weight-type advice (`quantisation.md`), or
 anything about operating the thing — flags, endpoints and switches are in
 `server.md`, building in `build.md`, checkpoints in `models.md`. `AGENTS.md`
 covers file layout and coding conventions; this covers the data path.
@@ -147,7 +147,7 @@ The chain, in graph order:
 | step | what | shape effect |
 |---|---|---|
 | RVQ lookup | codebook 0 through `vq_first`, codebooks 1–15 through `vq_rest`, all projected and **summed** | `[n_frames, hidden]` |
-| `pre_conv` | causal conv1d, kernel 7 | — |
+| `pre_conv` | causal conv1d, kernel 3 | — |
 | `pre_tfm` | 8 transformer layers with their own KV cache and causal mask | — |
 | `upsample.0/1` | transposed conv **stride 2** (as GEMM + `col2im_1d`), then depthwise conv + pointwise FFN | ×2 each |
 | `dec.0` | causal conv1d | — |
@@ -156,10 +156,9 @@ The chain, in graph order:
 
 The 15-way sum at the top is the add chain that RADV's multi-add fusion
 mishandled — a mesa regression in 26.1.x, gone in 26.2.1 and never present in
-the 25.0.7 the Vulkan image ships (`known-issues.md` #8). The workaround
-variable is still set in `Dockerfile.vulkan` and is a no-op there. The six transposed convolutions used to be 45–52% of decode;
-they are now a GEMM pair instead of ggml's own op — see *Device placement*
-below.
+the 25.0.7 the Vulkan image ships (`known-issues.md` #8). The six transposed
+convolutions used to be 45–52% of decode; they are now a GEMM pair instead of
+ggml's own op — see *Device placement* below.
 
 `set_active_codebooks()` lets both stages agree on how much of the RVQ chain is
 in play; the talker must not predict codebooks the vocoder will ignore, and the
@@ -212,7 +211,7 @@ embedding in its last bits (`known-issues.md` #28).
 **The six transposed convolutions do not use ggml's `conv_transpose_1d` op.**
 They are built as `mul_mat` + `col2im_1d` instead, which is the same
 mathematics — a GEMM producing `K*OC` columns per input step, then a
-scatter-add of those columns back onto the signal — and is 2.3-4.5x faster than
+scatter-add of those columns back onto the signal — and is 1.7-4.5x faster than
 the op on every backend measured. The weights are repacked once at load from
 ggml's `[K, OC, IC]` to the `[IC, K*OC]` a matmul contracts over, which is why
 `decoder_block` carries `conv_t_kernel` and `conv_t_out_ch` rather than reading
@@ -250,12 +249,10 @@ doubles the weight bytes and the 1.7B then does not fit in 6 GB
 
 - **Decode overlaps generation.** `decode_pipeline` (`src/qwen3_tts.cpp`) runs
   the vocoder on a worker thread: the per-frame callback batches codes and hands
-  them over while the talker keeps going. Gated per backend — on Vulkan two
-  instances cannot coexist and it must stay off. `QWEN3_TTS_PIPELINE=1/0`
-  overrides. It was worth ~25-40% when it overlapped a GPU talker with a CPU
-  vocoder, ~7% once both wanted the same GPU, and **less again now that decode
-  is a few ms/frame against generation's 11.2 on Vulkan** — there is not much
-  left to hide. That last share has not been re-measured.
+  them over while the talker keeps going. On for CUDA, ROCm and Metal; on Vulkan
+  it wins nothing, so there only live streams use it (`known-issues.md` #5).
+  `QWEN3_TTS_PIPELINE=1/0` overrides. It was worth ~7% on CUDA before the vocoder
+  got faster, and less since: there is not much left to hide.
 - **Synthesis is serialized.** The server holds one `synth_mutex`; a second
   request waits rather than failing fast.
 - **`VoiceStore` never holds its map mutex while loading a voice**, so a
@@ -288,14 +285,13 @@ stack, so their KV genuinely differs per request.
   consumers. Caught up with the core on 2026-08-27: ICL cloning through a
   prepared `Qwen3TtsVoice`, live PCM through a callback, and the same frame cap
   the other two use. `qwen3_tts_synthesize_request()` is the entry point; the
-  older per-case functions are wrappers over it. `tests/test_c_api.c` checks it
-  byte for byte against the one-shot path — green on CUDA and ROCm, and
-  **failing on Vulkan**, where streamed and one-shot audio differ
-  (`known-issues.md` #29).
+  older per-case functions are wrappers over it. `tests/test_c_api.c` checks its
+  streaming against its one-shot path, to within 1% of the peak: the two chunk
+  the vocoder differently, so the bytes differ (`known-issues.md` #29).
 
 All three go through `Qwen3TTS`, so a change to the pipeline reaches every
 front end. `install_ggml_log_bridge()` must run before the first model load or
-ggml's own output bypasses the logger (`known-issues.md`, log contract).
+ggml's own output bypasses the logger.
 
 ## Where to go next
 
@@ -303,8 +299,9 @@ ggml's own output bypasses the logger (`known-issues.md`, log contract).
 |---|---|
 | how fast, and what was tried | `docs/optimization.md` |
 | which weight type, and why F16 breaks | `docs/quantisation.md` |
-| a bug, or an old decision's reasoning | `docs/known-issues.md` |
+| a bug, or an issue number seen in the code | `docs/known-issues.md` |
+| an old decision's full reasoning | `docs/history/` |
 | ggml's own gaps and our patches | `docs/ggml-notes.md` |
-| how streaming decode was derived | `docs/streaming_design.md` |
+| how streaming decode works | `docs/streaming_design.md` |
 | tensor names in the GGUF | `docs/tensor_mapping.md` |
 | conventions, file layout, prefill layout | `AGENTS.md` |

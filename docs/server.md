@@ -19,8 +19,8 @@ CLI > environment > default.
 
 | Flag | Env | Default | What it does |
 |------|-----|---------|--------------|
-| `-m, --model` | `TTS_MODEL` | — | talker GGUF (file or directory) |
-| `-v, --vocoder` | `TTS_VOCODER` | auto | vocoder GGUF |
+| `-m, --model` | `TTS_MODEL` | — | talker GGUF, a file |
+| `-v, --vocoder` | `TTS_VOCODER` | `qwen3-tts-tokenizer-f16.gguf` next to the talker | vocoder GGUF |
 | `--hf-repo` / `--hf-repo-v` | `TTS_HF_REPO` / `TTS_HF_REPO_V` | — | auto-download from HuggingFace |
 | `--hf-file` / `--hf-file-v` | `TTS_HF_FILE` / `TTS_HF_FILE_V` | derived | override the GGUF filename |
 | `-H, --host` | `TTS_HOST` | `127.0.0.1` | listen address |
@@ -33,8 +33,8 @@ CLI > environment > default.
 | `--temperature`, `--top-k`, `--repetition-penalty`, `--seed` | `TTS_*` | `0.9` / `50` / `1.05` / `-1` | sampling defaults, overridable per request |
 
 Models come from either `--hf-repo <repo>[:<quant>]` (default quant `Q8_0`,
-cached in `~/.cache/huggingface/`) or a local `-m talker.gguf -v vocoder.gguf`.
-`-m` also accepts a directory and finds the vocoder in it.
+cached in `~/.cache/huggingface/`, downloaded by the `hf` command, which has to be
+installed) or a local `-m talker.gguf -v vocoder.gguf`.
 
 ## How it behaves under load
 
@@ -190,6 +190,7 @@ echo "From a pipe" | ./build/qwen3-tts-cli -m ./models -o piped.wav
 ./build/qwen3-tts-cli -m ./model --voices-dir ./voices --list-voices
 ```
 
+`-m` takes a directory holding both GGUFs, or a talker file plus `--vocoder`.
 Voices load lazily — only the one passed to `-v` is encoded.
 
 CLI-only flags: `-t/--text`, `-o/--output`, `-r/--reference`, `--ref-text`,
@@ -209,7 +210,7 @@ on first use, so setting one after start has no effect.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `QWEN3_TTS_PIPELINE` | auto | Overlap the vocoder with generation. Auto-on for CUDA/ROCm/Metal, off for Vulkan. `1`/`0` forces it. |
+| `QWEN3_TTS_PIPELINE` | auto | Overlap the vocoder with generation. Auto-on for CUDA/ROCm/Metal, off for Vulkan, where it wins nothing. `1`/`0` forces it. Live streams always use it. |
 | `QWEN3_TTS_DECODE_BATCH` | 16 overlapped / 100 sequential | Frames per vocoder batch; overrides both paths. `8` saves ~120 MB VRAM and costs ~7%. Above ~100 frames larger batches buy nothing. |
 | `QWEN3_TTS_GRAPH_REUSE` | on | Keep each per-frame graph built and allocated instead of rebuilding it every frame. Worth 13.4% of a whole request on ROCm and ~3% on CUDA; bit-identical output. `0` puts every frame back through the scheduler. Off automatically under `QWEN3_TTS_PROFILE_OPS` or `QWEN3_TTS_PROBE_NUM`, which hook the scheduler a cached graph never reaches. |
 | `QWEN3_TTS_FUSE_WEIGHTS` | auto | Concatenate Q/K/V into one weight and gate/up into another, so a one-token step runs one matmul where it ran three (and two). Built at load time with the separate weights as views into it, so it costs no memory. Bit-identical output. Auto fuses the code predictor everywhere and the talker everywhere **except CUDA**, where one 4096-row matmul lands on a different kernel than three smaller ones and measures 1.6% slower. `1` fuses the talker there too, `0` fuses nothing. A group whose members disagree on type or shape is left alone, which is what a mixed `--tensor-type` model gives. |
@@ -218,7 +219,7 @@ on first use, so setting one after start has no effect.
 | `QWEN3_TTS_FORCE_CPU` | off | `1` — and only `1` — keeps everything on the CPU. |
 | `QWEN3_TTS_VOCODER` | gpu | `cpu` moves the vocoder off the accelerator. Much slower everywhere measured; it exists for diagnosis. |
 | `QWEN3_TTS_PREFIX_CACHE` | 8 | Voices whose reference block and prompt-head KV are kept for reuse across requests, evicted least-recently-used. ~7 MB of host memory per voice on the 1.7B, more for a longer reference transcript. `0` disables the reuse. |
-| `QWEN3_TTS_CONV_T_GEMM` | on | Run the vocoder's transposed convolutions as `mul_mat` + `col2im_1d` instead of ggml's `conv_transpose_1d`. 2.3–4.5x faster decode on every backend, +34 MB. `0` restores the op. |
+| `QWEN3_TTS_CONV_T_GEMM` | on | Run the vocoder's transposed convolutions as `mul_mat` + `col2im_1d` instead of ggml's `conv_transpose_1d`. 1.7–4.5x faster decode on every backend, +34 MB. `0` restores the op. |
 | `QWEN3_TTS_CONV_T_F32` | off | Only reachable with `QWEN3_TTS_CONV_T_GEMM=0`. Widens the six `conv_transpose` weights to F32 (+51 MB) so ggml's op is eligible on the GPU at all. Diagnostic; slower than both the default and the CPU fallback on CUDA and ROCm. |
 | `QWEN3_TTS_USE_COREML` | on where built | Apple only. `0`/`false`/`off`/`no` keeps the code predictor on ggml. |
 | `QWEN3_TTS_COREML_MODEL` | next to the gguf | Path to the `code_predictor.mlpackage` to use instead of `<model dir>/coreml/code_predictor.mlpackage`. |

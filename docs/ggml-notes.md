@@ -64,8 +64,8 @@ under the pinned-seed protocol on mesa 26.2.1: `GGML_VK_DISABLE_MULTI_ADD=1`
 changes the median by nothing at all (10.21 s either way, 19.659 ms/frame
 either way), while disabling *all* fusion costs 10% — so the fusion is running
 and earning its keep. The 25.0.7 that `Dockerfile.vulkan` ships never had the
-pathology either, so the workaround set there is dead weight on both sides of
-the version it was written for. Full numbers in `known-issues.md` #8.
+pathology either, so the workaround was removed from it. Full numbers in
+`known-issues.md` #8.
 
 The original finding is kept below because the shape of it — a fusion rule that
 collapses on one driver — is worth recognising if it ever comes back.

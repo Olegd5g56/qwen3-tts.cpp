@@ -21,10 +21,9 @@ across variants and sizes.
 
 ## 0.6B or 1.7B
 
-The 1.7B sounds better. The 0.6B is worth **11–13% per frame**, not the ~50%
-its parameter count suggests, because two of the three stages — the code
-predictor and the vocoder — are the same size in both. Treat it as a memory
-choice, not a speed one.
+The 1.7B sounds better. The 0.6B is **19-26% faster on a GPU**, not the ~3x its
+parameter count suggests: both have 28 layers, and the code predictor and the
+vocoder are the same size in both. Treat it as a memory choice, not a speed one.
 
 | Model | Peak VRAM, long clip |
 |---|---|
@@ -46,8 +45,10 @@ F16 and Q8_0.
 on either front end. The default quant is `Q8_0` and files are cached in
 `~/.cache/huggingface/`.
 
-**Local:** `-m talker.gguf -v vocoder.gguf`. `-m` also takes a directory and
-finds the vocoder inside it.
+It needs the `hf` command (`pip install -U huggingface_hub`).
+
+**Local:** `-m talker.gguf -v vocoder.gguf` for the server, `--vocoder` instead
+of `-v` for the CLI. The CLI's `-m` also takes a directory holding both files.
 
 ## Converting a checkpoint
 

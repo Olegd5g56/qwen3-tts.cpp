@@ -47,7 +47,7 @@ find_package(PkgConfig REQUIRED)
 # libmpg123: MP3 decoding for reference audio (CLI --reference *.mp3, voice library sample.mp3).
 # libopusenc: Ogg/Opus encoding for output (-o foo.opus, server response_format=opus).
 # lame: MP3 encoding for output (-o foo.mp3, server response_format=mp3) — pkg-config module is `lame`,
-#       library is libmp3lame; we use VBR -V 2 (~190 kbps avg) as the default, no client-facing knob.
+#       library is libmp3lame; VBR -V 4 (~70 kbps mono speech), no client-facing knob.
 pkg_check_modules(MPG123  REQUIRED IMPORTED_TARGET libmpg123)
 pkg_check_modules(OPUSENC REQUIRED IMPORTED_TARGET libopusenc)
 pkg_check_modules(LAME    REQUIRED IMPORTED_TARGET lame)

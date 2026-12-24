@@ -88,10 +88,12 @@ Python implementation, which are not in the repo;
 | `cli_test` | model | the CLI binary end to end: cloning, streaming, seeds, output formats, argument refusal |
 | `server_test` | model | the server binary: queue limit, abandoned requests, malformed fields, SIGTERM |
 
-All seven are green on every backend. Anything red is new. **ctest is the whole
-automated suite** — `scripts/run_all_tests.sh` used to be advertised here as a
-wider sweep and was deleted on 2026-08-31, having quietly skipped itself for
-months (`known-issues.md`, open rough edges).
+Anything red is new. The two that need a reference dump are skipped unless you
+generate one, so by default nothing compares the numbers with Python. **ctest is
+the whole automated suite.**
+
+On ROCm run them one at a time (`ctest -j1`, the default): several ROCm
+processes at once have faulted an RX 6800 XT.
 
 `scripts/compare_e2e.py` still exists and is run by hand: it compares this
 implementation against the PyTorch reference and needs the `qwen_tts` Python
