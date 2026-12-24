@@ -548,15 +548,19 @@ int main(int argc, char ** argv) {
         // Admission control. Everything above this point is parsing and
         // validation, which is cheap and should answer even under load; from
         // here on the request wants the single synthesis slot.
-        struct inflight_guard {
+        //
+        // The slot is shared so that a live stream can take it along: its
+        // synthesis runs in the content provider, after this handler has
+        // returned. Releasing it here let any number of streams through.
+        struct inflight_slot {
             std::atomic<int> & n;
-            bool held = false;
-            ~inflight_guard() { if (held) n.fetch_sub(1, std::memory_order_relaxed); }
-        } inflight{synth_inflight};
+            ~inflight_slot() { n.fetch_sub(1, std::memory_order_relaxed); }
+        };
+        std::shared_ptr<inflight_slot> slot;
 
         if (sp.max_queue > 0) {
             const int before = synth_inflight.fetch_add(1, std::memory_order_relaxed);
-            inflight.held = true;
+            slot.reset(new inflight_slot{synth_inflight});
             if (before > sp.max_queue) {
                 log_req_warn(tls_req_id.c_str(),
                              "busy: %d requests ahead, limit %d - 429",
@@ -668,10 +672,18 @@ int main(int argc, char ** argv) {
                  voice_n_ref_frames,
                  stream_batch_size, is_sse, is_wav, is_opus, is_mp3,
                  synth_mutex = &synth_mutex, sample_rate_fallback = 24000,
-                 req_id = tls_req_id]
+                 req_id = tls_req_id, slot = std::move(slot),
+                 is_connection_closed = req.is_connection_closed]
                 (size_t /*offset*/, httplib::DataSink & sink) mutable -> bool {
                     const auto t_stream_start = std::chrono::steady_clock::now();
                     std::lock_guard<std::mutex> lock(*synth_mutex);
+                    // Once PCM flows a dead client shows up as a failed write.
+                    // While queued nothing is written, so ask before starting.
+                    if (is_connection_closed()) {
+                        log_req_warn(req_id.c_str(),
+                                     "live-stream: aborted (client gave up while queued)");
+                        return false;
+                    }
                     Qwen3TTS * this_tts = (*ensure_loaded_p)();
                     if (!this_tts) {
                         log_req_warn(req_id.c_str(),
