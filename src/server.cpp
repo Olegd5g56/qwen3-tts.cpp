@@ -20,7 +20,9 @@
 #include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +34,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <unistd.h>
 
 using json = nlohmann::json;
 using namespace qwen3_tts;
@@ -57,6 +61,31 @@ std::string make_req_id() {
 thread_local std::string                            tls_req_id;
 thread_local std::chrono::steady_clock::time_point  tls_start;
 
+// SIGTERM / SIGINT. Needed for more than tidiness: a container runs the server
+// as PID 1, and the kernel drops signals PID 1 has no handler for, so without
+// one `docker stop` waits out its grace period and then kills the process.
+std::atomic<bool>              stopping{false};
+std::atomic<httplib::Server *> running_server{nullptr};
+
+void on_stop_signal(int sig) {
+    const int saved_errno = errno;
+    httplib::Server * svr = running_server.load();
+    // Before listen() there is nothing to wind down, and a second signal means
+    // the first one is taking too long.
+    if (stopping.exchange(true) || !svr || !svr->is_running()) {
+        _exit(128 + sig);
+    }
+    svr->stop();  // only shutdown() and close() on the listening socket
+    errno = saved_errno;
+}
+
+// Reply for a request that was queued or running when the server was stopped.
+void reply_stopping(httplib::Response & res) {
+    res.status = 503;
+    res.set_content(R"({"error":{"message":"server is shutting down","type":"server_error"}})",
+                    "application/json");
+}
+
 }  // namespace
 
 // supported languages and their model codec token IDs
@@ -80,6 +109,9 @@ static int language_to_id(const std::string & lang) {
 // server_args.h. This file keeps main, HTTP handlers, and the watchdog.
 
 int main(int argc, char ** argv) {
+    std::signal(SIGTERM, on_stop_signal);
+    std::signal(SIGINT,  on_stop_signal);
+
     server_params sp;
     if (!load_env(sp)) {
         return 1;
@@ -709,6 +741,7 @@ int main(int argc, char ** argv) {
                     std::lock_guard<std::mutex> lock(*synth_mutex);
                     // Once PCM flows a dead client shows up as a failed write.
                     // While queued nothing is written, so ask before starting.
+                    if (stopping.load(std::memory_order_relaxed)) return false;
                     if (is_connection_closed()) {
                         log_req_warn(req_id.c_str(),
                                      "live-stream: aborted (client gave up while queued)");
@@ -795,6 +828,9 @@ int main(int argc, char ** argv) {
                         return sink.write(bytes.data(), bytes.size());
                     };
 
+                    this_tts->set_abort_callback(
+                        +[](void *) { return stopping.load(std::memory_order_relaxed); },
+                        nullptr);
                     tts_result result;
                     if (!voice_ref_codes.empty()) {
                         result = this_tts->synthesize_with_embedding(
@@ -807,6 +843,7 @@ int main(int argc, char ** argv) {
                     } else {
                         result = this_tts->synthesize(input, params, &sopts);
                     }
+                    this_tts->set_abort_callback(nullptr, nullptr);
 
                     // ensure a header went out even if no pcm was produced.
                     ensure_header();
@@ -908,6 +945,10 @@ int main(int argc, char ** argv) {
         bool client_was_gone = false;
         {
             std::lock_guard<std::mutex> lock(synth_mutex);
+            if (stopping.load(std::memory_order_relaxed)) {
+                reply_stopping(res);
+                return;
+            }
             if (client_gone.load(std::memory_order_relaxed)) {
                 log_req_warn(tls_req_id.c_str(),
                              "aborted (client gave up while queued)");
@@ -922,8 +963,9 @@ int main(int argc, char ** argv) {
                 return;
             }
             auto abort_cb = +[](void * data) -> bool {
-                return static_cast<std::atomic<bool>*>(data)
-                    ->load(std::memory_order_relaxed);
+                return stopping.load(std::memory_order_relaxed) ||
+                       static_cast<std::atomic<bool>*>(data)
+                           ->load(std::memory_order_relaxed);
             };
             t->set_abort_callback(abort_cb, &client_gone);
             auto synth_once = [&](const tts_params & p) {
@@ -966,6 +1008,11 @@ int main(int argc, char ** argv) {
             t->set_abort_callback(nullptr, nullptr);
             client_was_gone = client_gone.load(std::memory_order_relaxed);
             last_used = std::chrono::steady_clock::now();
+        }
+
+        if (!result.success && stopping.load(std::memory_order_relaxed)) {
+            reply_stopping(res);
+            return;
         }
 
         // Abort triggered by client disconnect — no one to send a response to.
@@ -1124,7 +1171,9 @@ int main(int argc, char ** argv) {
     }
 
     log_info("server listening on %s:%d", sp.host.c_str(), sp.port);
+    running_server = &svr;
     bool listen_ok = svr.listen(sp.host, sp.port);
+    if (stopping) log_info("stop signal received, shutting down");
 
     // Stop the warm-up before anything it references goes out of scope.
     warm_cancel = true;
