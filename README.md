@@ -188,3 +188,8 @@ Converting a checkpoint yourself: [docs/models.md](docs/models.md).
   [`predict-woo/qwen3-tts.cpp`](https://github.com/predict-woo/qwen3-tts.cpp)
   → [`khimaros/qwen3-tts.cpp`](https://github.com/khimaros/qwen3-tts.cpp)
   (1.7B support, ICL voice cloning, HTTP server, streaming vocoder, HF integration)
+
+## License
+
+MIT, as in [`predict-woo/qwen3-tts.cpp`](https://github.com/predict-woo/qwen3-tts.cpp).
+See [LICENSE](LICENSE).
