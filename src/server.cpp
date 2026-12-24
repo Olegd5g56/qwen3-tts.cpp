@@ -456,6 +456,36 @@ int main(int argc, char ** argv) {
             return;
         }
 
+        // json::value() throws on a present field of another type, null
+        // included, and httplib turns that into a 500 with an empty body.
+        // Check the types first so the client is told which field is wrong.
+        std::string type_error;
+        if (!body.is_object()) {
+            type_error = "request body must be a JSON object";
+        } else {
+            for (const char * key : {"input", "response_format", "stream_format",
+                                     "voice", "instructions", "language"}) {
+                const auto it = body.find(key);
+                if (it != body.end() && !it->is_string()) {
+                    type_error = "'" + std::string(key) + "' must be a string";
+                }
+            }
+            for (const char * key : {"temperature", "top_k", "repetition_penalty",
+                                     "seed", "stream_batch_size"}) {
+                const auto it = body.find(key);
+                if (it != body.end() && !it->is_number()) {
+                    type_error = "'" + std::string(key) + "' must be a number";
+                }
+            }
+        }
+        if (!type_error.empty()) {
+            res.status = 400;
+            json err = {{"error", {{"message", type_error},
+                                   {"type", "invalid_request_error"}}}};
+            res.set_content(err.dump(), "application/json");
+            return;
+        }
+
         // extract parameters
         std::string input = body.value("input", "");
         if (input.empty()) {
