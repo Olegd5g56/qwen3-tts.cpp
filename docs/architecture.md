@@ -258,8 +258,9 @@ doubles the weight bytes and the 1.7B then does not fit in 6 GB
   left to hide. That last share has not been re-measured.
 - **Synthesis is serialized.** The server holds one `synth_mutex`; a second
   request waits rather than failing fast.
-- **Lock order is `map_mutex` before `synth_mutex`**, and `VoiceStore` locks per
-  voice so a background preload does not block the listener.
+- **`VoiceStore` never holds its map mutex while loading a voice**, so a
+  background preload does not block the listener (`known-issues.md` #36). Loading
+  takes `synth_mutex`; do not call into the store while holding it.
 
 ## What is kept, and what is redone
 

@@ -44,6 +44,7 @@ root cause still there) / **wontfix**.
 | [33](#33) | A field of the wrong type was a 500 with an empty body | fixed 2026-12-24 |
 | [34](#34) | The server ignored SIGTERM as PID 1, so `docker stop` had to kill it | fixed 2026-12-24 |
 | [35](#35) | Reference clips were resampled by linear interpolation, with no low-pass | fixed 2026-12-24 |
+| [36](#36) | Everything that touched a voice waited for the whole library to warm up | fixed 2026-12-24 |
 | [—](#rough-edges) | Open rough edges (sampler duplication, env sprawl, no 429, C ABI lag, …) | open |
 
 ---
@@ -1662,3 +1663,36 @@ the cloning path, not because it was proven to sound better.
 
 `CACHE_VERSION` went to 2, so every voice is re-encoded once on first use.
 Clips already at 24 kHz take no resampling and come out the same.
+
+<a id="36"></a>
+## 36. Everything that touched a voice waited for the whole library to warm up
+
+**Status: fixed** 2026-12-24.
+**Severity:** latency, and only while voices are being encoded: the first start
+with a library, or the first one after a `CACHE_VERSION` bump or a model switch
+
+Found in production right after #35 bumped the cache version: every
+`GET /v1/audio/voices` sent during the 17.6 s sweep was answered at its end, all
+in the same millisecond. `preload_all()` did take the map mutex per voice, as
+documented, but it held it through the encode and took it again at once.
+`std::mutex` is not fair, so nobody waiting on it ever got in. `get()` uses the
+same mutex, so a request for a library voice waited just as long, even if that
+voice was already loaded.
+
+The map mutex now guards the maps and nothing else. An id being loaded sits in
+a set, and a second caller after the same voice waits for the first instead of
+encoding it twice. On a copy of the production library (11 voices, no caches,
+1.7B Q8_0, Vulkan):
+
+| time to answer, asked as the port opened | before | after |
+|---|---|---|
+| voice list | 19.2 s | 0.0 s |
+| last voice in the library, two requests | 20.0 and 20.3 s | 8.8 and 9.1 s |
+| another voice | 21.0 s | 9.8 s |
+
+The requests ran together, so the rest is their own encodes sharing one GPU
+with the sweep. A lone request for a cold voice waits for one or two voices of
+the sweep. A 10 ms pause between voices, to let waiting requests take the synth
+mutex first, was tried and changed nothing (three runs each way).
+
+`server_test` covers both cases; the previous binary fails them.

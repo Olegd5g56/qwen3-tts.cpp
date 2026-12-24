@@ -401,6 +401,7 @@ add_test(NAME cli_test
 if(QWEN3_TTS_SERVER)
     add_test(NAME server_test
         COMMAND test_server $<TARGET_FILE:qwen3-tts-server>
+                ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/voice
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     )
     set_tests_properties(server_test PROPERTIES SKIP_RETURN_CODE 77)

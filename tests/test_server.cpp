@@ -2,8 +2,9 @@
 //
 // Nothing else in ctest starts the server. It covers what only shows up with a
 // live process: admission control, a client that leaves the queue, how a
-// malformed field is reported, and whether SIGTERM ends it cleanly
-// (known-issues.md #32-#34).
+// malformed field is reported, whether SIGTERM ends it cleanly, and whether it
+// answers while the voice library is still being encoded
+// (known-issues.md #32-#34, #36).
 //
 // Needs QWEN3_TTS_TEST_MODEL and QWEN3_TTS_TEST_VOCODER; exits 77 (ctest
 // "skipped") without them. Runs in the build directory and leaves
@@ -18,6 +19,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -38,6 +40,8 @@ namespace {
 const char * const LOG  = "test_server.log";
 const char * const TEXT = "One two three four five six seven eight nine ten, "
                           "and then some more words to speak.";
+const char * const VOICES = "test_server_voices";
+const int          N_VOICES = 8;
 int failures = 0;
 int port     = 0;
 
@@ -68,7 +72,7 @@ pid_t start_server(const std::string & bin, const std::string & model, const std
         dup2(fd, 2);
         const std::string p = std::to_string(port);
         execl(bin.c_str(), bin.c_str(), "-m", model.c_str(), "-v", vocoder.c_str(),
-              "-p", p.c_str(), "--max-queue", "1", "--voices-dir", "test_server_voices",
+              "-p", p.c_str(), "--max-queue", "1", "--voices-dir", VOICES,
               (char *) nullptr);
         _exit(127);
     }
@@ -99,6 +103,55 @@ json request(bool live) {
         b["stream_batch_size"] = 16;
     }
     return b;
+}
+
+// A library with no caches, so that starting the server means encoding it.
+bool make_voices(const std::string & sample_dir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (int i = 1; i <= N_VOICES; ++i) {
+        const std::string dir = std::string(VOICES) + "/v" + std::to_string(i);
+        fs::create_directories(dir, ec);
+        fs::remove(dir + "/cache.bin", ec);
+        for (const char * f : {"/sample.mp3", "/sample.txt"}) {
+            fs::copy_file(sample_dir + f, dir + f, fs::copy_options::overwrite_existing, ec);
+            if (ec) return false;
+        }
+    }
+    return true;
+}
+
+json warm_state() {
+    httplib::Client cli("127.0.0.1", port);
+    auto res = cli.Get("/health");
+    const json h = json::parse(res ? res->body : "", nullptr, false);
+    return h.is_object() ? h.value("voices", json::object()) : json::object();
+}
+
+// Runs right after start. Neither the voice list nor a request for the last
+// voice may wait for the whole library: warming is still on when they return.
+void test_warmup() {
+    httplib::Client cli("127.0.0.1", port);
+    cli.set_read_timeout(120, 0);
+    auto list = cli.Get("/v1/audio/voices");
+    json w = warm_state();
+    const std::string last = "v" + std::to_string(N_VOICES);
+    check(list && list->status == 200 && list->body.find(last) != std::string::npos &&
+          w.value("warming", false), "voice list during warm-up", w.dump());
+
+    json b = request(false);
+    b["input"] = "One two three.";
+    b["voice"] = last;
+    const int st = speak(b);
+    w = warm_state();
+    check(st == 200 && w.value("warming", false), "cold voice during warm-up",
+          std::to_string(st) + " " + w.dump());
+
+    for (int i = 0; i < 1200 && w.value("warming", false); ++i) {
+        sleep_ms(100);
+        w = warm_state();
+    }
+    check(!w.value("warming", true) && w.value("warmed", 0) == N_VOICES, "warm-up finishes", w.dump());
 }
 
 // Six at once against one running plus one waiting: exactly two get in.
@@ -188,8 +241,8 @@ void test_sigterm(pid_t pid) {
 } // namespace
 
 int main(int argc, char ** argv) {
-    if (argc < 2) {
-        fprintf(stderr, "usage: %s <qwen3-tts-server>\n", argv[0]);
+    if (argc < 3) {
+        fprintf(stderr, "usage: %s <qwen3-tts-server> <reference voice dir>\n", argv[0]);
         return 1;
     }
     const std::string model   = qwen3_tts_test::model_path_from_env("QWEN3_TTS_TEST_MODEL", "");
@@ -198,6 +251,10 @@ int main(int argc, char ** argv) {
         return qwen3_tts_test::SKIP_EXIT_CODE;
     }
 
+    if (!make_voices(argv[2])) {
+        printf("FAIL cannot copy the reference voice from %s\n", argv[2]);
+        return 1;
+    }
     port = free_port();
     const pid_t pid = start_server(argv[1], model, vocoder);
     bool up = false;
@@ -214,6 +271,7 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
+    test_warmup();
     test_bad_types();
     test_queue_limit(false);
     test_queue_limit(true);

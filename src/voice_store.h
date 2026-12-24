@@ -3,9 +3,11 @@
 #include "qwen3_tts.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -53,9 +55,10 @@ struct preload_progress {
 //   * Session: created via the upload endpoint, kept entirely in RAM. They
 //     survive idle-unload of the model (just data), but not process restart.
 //
-// Thread-safe. Lock order: callers must release the internal map mutex
-// before acquiring the synthesis mutex externally. Public entry points
-// respect this themselves.
+// Thread-safe. The internal map mutex only ever guards the maps and is never
+// held while a voice is read or encoded, so list() and get() of a loaded voice
+// return at once whatever else is going on. Loading a voice takes the synth
+// mutex: do not call get(), preload_all() or create() while holding it.
 class VoiceStore {
 public:
     // embedding_width is the talker hidden size of the currently loaded
@@ -77,10 +80,9 @@ public:
     // Returns the number of voices that loaded successfully. Safe to call
     // multiple times — already-loaded voices are skipped silently.
     //
-    // The map mutex is taken and released **per voice**, not for the whole
-    // sweep, so a get() racing this waits for at most the one voice being
-    // encoded rather than the entire library. That is what makes it safe to
-    // run on a background thread while the server is already answering.
+    // Safe to run on a background thread while the server is answering: a
+    // get() racing this waits for the voice being encoded at that moment, not
+    // for the rest of the library (known-issues.md #36).
     //
     // If `cancel` is non-null the sweep checks it between voices and stops
     // early, so shutdown does not have to wait out a large library.
@@ -126,8 +128,15 @@ private:
         std::string ref_text_path;   // sample.txt, or empty when absent
     };
 
-    bool load_voice_locked(const std::string & id, voice_entry & out,
-                           bool & from_cache, std::string & error);
+    // Make sure voices_ holds `id`, loading it from disk if it does not.
+    // `lock` must own map_mutex_; it is released for the duration of the load.
+    // Two callers after the same voice load it once, the second one waits.
+    // did_load says whether this call did the loading, and then `prog` tells
+    // how it went.
+    bool ensure_voice(const std::string & id, std::unique_lock<std::mutex> & lock,
+                      preload_progress & prog, bool & did_load);
+    bool load_voice(const std::string & id, const disk_voice_info & info,
+                    voice_entry & out, bool & from_cache, std::string & error);
     bool read_cache(const std::string & dir, voice_entry & out,
                     uint64_t expected_wav_mtime, uint64_t expected_txt_mtime,
                     std::string & error) const;
@@ -144,6 +153,8 @@ private:
     std::mutex      map_mutex_;
     std::map<std::string, disk_voice_info> disk_index_;
     std::map<std::string, voice_entry>     voices_;
+    std::set<std::string>                  loading_;    // ids being loaded right now
+    std::condition_variable                loaded_cv_;  // an id left loading_
 };
 
 } // namespace qwen3_tts

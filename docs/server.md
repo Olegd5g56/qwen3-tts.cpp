@@ -57,7 +57,7 @@ off, and the process exits 0. A second signal exits at once.
 
 **The port opens before the voice library is warm.** Voices encode on demand,
 so requests work immediately; the first call for a not-yet-warmed voice pays
-the encode.
+the encode, plus a voice or two of the background sweep that got there first.
 
 **`--temperature 0` is not a "make it deterministic" switch** on this model —
 greedy decoding loops and burns the whole frame budget on near-silence. For

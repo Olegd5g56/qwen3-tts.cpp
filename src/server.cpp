@@ -281,6 +281,8 @@ int main(int argc, char ** argv) {
                 }
                 log_info("voice library: warm (%zu loaded%s, %.1fs total)",
                          loaded, failed_suffix.c_str(), (double)t_total / 1000.0);
+                // Voices a request loaded first are not reported by the sweep.
+                warm_done = warm_total.load();
             }
             warm_running = false;
         });

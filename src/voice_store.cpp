@@ -146,9 +146,6 @@ bool VoiceStore::refresh() {
 
 size_t VoiceStore::preload_all(std::function<void(const preload_progress &)> on_voice,
                                const std::atomic<bool> * cancel) {
-    // Snapshot the ids first: holding map_mutex_ across the whole sweep would
-    // block every get() for as long as the library takes to encode, which on a
-    // few hundred voices is minutes.
     std::vector<std::string> ids;
     {
         std::lock_guard<std::mutex> lock(map_mutex_);
@@ -165,44 +162,54 @@ size_t VoiceStore::preload_all(std::function<void(const preload_progress &)> on_
         }
         preload_progress prog;
         prog.id = id;
-        const int64_t t0 = now_ms();
-
-        std::lock_guard<std::mutex> lock(map_mutex_);
-        // Re-check under the lock: a get() may have loaded it in the meantime,
-        // and refresh() may have dropped it from the index.
-        if (voices_.find(id) != voices_.end()) {
-            loaded++;
-            continue;
+        bool did_load = false;
+        {
+            std::unique_lock<std::mutex> lock(map_mutex_);
+            if (ensure_voice(id, lock, prog, did_load)) loaded++;
         }
-        if (disk_index_.find(id) == disk_index_.end()) {
-            continue;
-        }
-        voice_entry v;
-        bool from_cache = false;
-        if (load_voice_locked(id, v, from_cache, prog.error)) {
-            voices_[id] = std::move(v);
-            prog.from_cache = from_cache;
-            prog.ms = now_ms() - t0;
-            if (on_voice) on_voice(prog);
-            loaded++;
-        } else {
-            prog.ms = now_ms() - t0;
-            if (on_voice) on_voice(prog);
-        }
+        if (did_load && on_voice) on_voice(prog);
     }
     return loaded;
 }
 
-bool VoiceStore::load_voice_locked(const std::string & id, voice_entry & out,
-                                    bool & from_cache, std::string & error) {
-    from_cache = false;
+bool VoiceStore::ensure_voice(const std::string & id, std::unique_lock<std::mutex> & lock,
+                              preload_progress & prog, bool & did_load) {
+    did_load = false;
+    loaded_cv_.wait(lock, [&] { return loading_.count(id) == 0; });
+    if (voices_.count(id)) return true;
     auto it = disk_index_.find(id);
-    if (it == disk_index_.end()) {
-        error = "voice not present in disk index";
+    if (it == disk_index_.end()) return false;
+
+    // Loading takes from milliseconds to seconds, so it happens unlocked.
+    // `loading_` keeps everyone else off this voice in the meantime, and the
+    // paths are copied because refresh() may replace the index.
+    const disk_voice_info info = it->second;
+    loading_.insert(id);
+    lock.unlock();
+
+    const int64_t t0 = now_ms();
+    voice_entry v;
+    const bool ok = load_voice(id, info, v, prog.from_cache, prog.error);
+    prog.ms = now_ms() - t0;
+    did_load = true;
+
+    lock.lock();
+    loading_.erase(id);
+    loaded_cv_.notify_all();
+    if (!ok) return false;
+    if (disk_index_.count(id) == 0) {
+        prog.error = "voice was removed while loading";
         return false;
     }
-    const std::string & wav = it->second.sample_path;
-    const std::string & txt = it->second.ref_text_path;
+    voices_[id] = std::move(v);
+    return true;
+}
+
+bool VoiceStore::load_voice(const std::string & id, const disk_voice_info & info,
+                            voice_entry & out, bool & from_cache, std::string & error) {
+    from_cache = false;
+    const std::string & wav = info.sample_path;
+    const std::string & txt = info.ref_text_path;
 
     const uint64_t wav_mtime = file_mtime_ns(wav);
     if (wav_mtime == 0) {
@@ -399,21 +406,16 @@ std::vector<std::string> VoiceStore::list() {
 }
 
 bool VoiceStore::get(const std::string & id, voice_entry & out) {
-    std::lock_guard<std::mutex> lock(map_mutex_);
-    auto vit = voices_.find(id);
-    if (vit != voices_.end()) { out = vit->second; return true; }
-    if (disk_index_.find(id) == disk_index_.end()) return false;
-
-    // Discovered but not loaded yet — pay the cost now.
-    voice_entry v;
-    bool from_cache = false;
-    std::string err;
-    if (!load_voice_locked(id, v, from_cache, err)) {
-        log_error("voice %s: failed to load (%s)", id.c_str(), err.c_str());
+    std::unique_lock<std::mutex> lock(map_mutex_);
+    preload_progress prog;
+    bool did_load = false;
+    if (!ensure_voice(id, lock, prog, did_load)) {
+        if (did_load) {
+            log_error("voice %s: failed to load (%s)", id.c_str(), prog.error.c_str());
+        }
         return false;
     }
-    voices_[id] = v;
-    out = std::move(v);
+    out = voices_[id];
     return true;
 }
 
@@ -470,7 +472,7 @@ bool VoiceStore::create(const std::string & id, const std::string & audio_bytes,
             return false;
         }
 
-        // Same as load_voice_locked: no embedding-less voices, downstream
+        // Same as load_voice: no embedding-less voices, downstream
         // synthesis can't use them.
         if (!tts->extract_speaker_embedding(samples.data(), (int32_t)samples.size(),
                                              sample_rate, v.embedding)) {
