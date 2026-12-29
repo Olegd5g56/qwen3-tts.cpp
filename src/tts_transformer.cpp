@@ -1104,6 +1104,8 @@ bool TTSTransformer::init_kv_cache(int32_t n_ctx) {
     
     state_.cache.buffer = ggml_backend_alloc_ctx_tensors(state_.cache.ctx, state_.backend);
     if (!state_.cache.buffer) {
+        // Or the next request takes n_ctx at its word and uses tensors with no memory.
+        free_tts_kv_cache(state_.cache);
         error_msg_ = "Failed to allocate KV cache buffer";
         return false;
     }
@@ -1173,6 +1175,7 @@ bool TTSTransformer::init_code_pred_kv_cache(int32_t n_ctx) {
     
     state_.code_pred_cache.buffer = ggml_backend_alloc_ctx_tensors(state_.code_pred_cache.ctx, state_.backend);
     if (!state_.code_pred_cache.buffer) {
+        free_tts_kv_cache(state_.code_pred_cache);
         error_msg_ = "Failed to allocate code predictor KV cache buffer";
         return false;
     }

@@ -282,3 +282,4 @@ bf16 conv kernel that aborts ggml-vulkan ([28](history/fixed-issues.md#28)), and
 | [35](history/fixed-issues.md#35) | Reference clips were resampled by linear interpolation, with no low-pass | fixed 2026-12-24 |
 | [36](history/fixed-issues.md#36) | Everything that touched a voice waited for the whole library to warm up | fixed 2026-12-24 |
 | [37](history/fixed-issues.md#37) | Some lines were cut off on their last sound | fixed 2026-12-29 |
+| [38](history/fixed-issues.md#38) | After one out-of-memory error the next request crashed the server | fixed 2026-12-29 |

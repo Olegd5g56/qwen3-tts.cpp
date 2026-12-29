@@ -1418,6 +1418,28 @@ the last 20 ms instead.
 
 ---
 
+<a id="38"></a>
+## 38. After one out-of-memory error the next request crashed the server
+
+**Status: fixed** 2026-12-29.
+**Severity:** crash, on a card that is nearly full
+
+Found by `server_test` on a 6 GB card with little memory left. The first request
+got a clean 500, `Failed to allocate KV cache buffer`. The next one aborted the
+process on `GGML_ASSERT(buf != NULL && "tensor buffer not set")`.
+
+`init_kv_cache()` writes the new `n_ctx` before it allocates. When the allocation
+failed, `n_ctx` stayed, so the next request took the cache for one that was large
+enough and cleared tensors that had no memory. The code predictor's cache had the
+same flaw and did not crash: the next request reported success with a cache that
+had never been allocated. Both now drop the half-built cache on failure, and the
+next request allocates again.
+
+`out_of_memory_test` makes the allocation fail through the linker's `--wrap`, so
+it needs no full card. The previous code fails it on both caches.
+
+---
+
 <a id="rough-edges"></a>
 ## Rough edges, as the list stood on 2026-12-24
 

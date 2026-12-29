@@ -71,6 +71,7 @@ qwen3-tts.cpp/
     test_icl_dump.cpp           # ICL diagnostic dump
     test_c_api.c                # C ABI smoke test — written in C on purpose
     test_cli.cpp                # runs the qwen3-tts-cli BINARY end to end
+    test_out_of_memory.cpp      # KV cache allocation made to fail, via ld --wrap
     test_server.cpp             # same for qwen3-tts-server, over HTTP
   scripts/                      # Python utilities (HF↔GGUF conversion, refs)
                                 # + bench_speed.sh: the speed protocol

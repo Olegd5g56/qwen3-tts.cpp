@@ -319,6 +319,18 @@ if(NOT APPLE)
     target_link_options(test_c_api PRIVATE -Wl,--allow-shlib-undefined)
 endif()
 
+# Makes KV cache allocations fail on demand. --wrap is a GNU ld / lld option.
+if(NOT APPLE)
+    add_executable(test_out_of_memory
+        tests/test_out_of_memory.cpp
+    )
+    target_link_libraries(test_out_of_memory PRIVATE
+        qwen3_tts
+        Threads::Threads
+    )
+    target_link_options(test_out_of_memory PRIVATE -Wl,--wrap=ggml_backend_alloc_ctx_tensors)
+endif()
+
 # Server executable (OpenAI-compatible TTS API)
 if(QWEN3_TTS_SERVER)
     add_executable(qwen3-tts-server
@@ -398,6 +410,13 @@ add_test(NAME cli_test
     COMMAND test_cli $<TARGET_FILE:qwen3-tts-cli>
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
+if(NOT APPLE)
+    add_test(NAME out_of_memory_test
+        COMMAND test_out_of_memory
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    set_tests_properties(out_of_memory_test PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 if(QWEN3_TTS_SERVER)
     add_test(NAME server_test
         COMMAND test_server $<TARGET_FILE:qwen3-tts-server>

@@ -86,6 +86,7 @@ Python implementation, which are not in the repo;
 | `streaming_parity_test` | model | streaming decode == one-shot decode |
 | `c_api_test` | model | the C ABI: ICL, streaming, voice caching, struct-size guard |
 | `cli_test` | model | the CLI binary end to end: cloning, streaming, seeds, output formats, argument refusal |
+| `out_of_memory_test` | model | a failed KV cache allocation costs one request, not the process |
 | `server_test` | model | the server binary: queue limit, abandoned requests, malformed fields, SIGTERM |
 
 Anything red is new. The two that need a reference dump are skipped unless you
