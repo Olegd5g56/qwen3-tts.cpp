@@ -34,6 +34,8 @@ struct env_config {
                                   //   0 = each caller's own default
     int  prefix_cache = 8;        // QWEN3_TTS_PREFIX_CACHE    - voices in the prefill KV cache
     bool frame_budget = true;     // QWEN3_TTS_FRAME_BUDGET=0  - disable the per-request frame cap
+    bool stop_gate    = true;     // QWEN3_TTS_STOP_GATE=0     - accept every end-of-speech token,
+                                  //   however unlikely, as the PyTorch reference does
     bool graph_reuse  = true;     // QWEN3_TTS_GRAPH_REUSE=0   - rebuild every step graph per frame
     int  fuse_weights = -1;       // QWEN3_TTS_FUSE_WEIGHTS=1/0 - Q/K/V as one weight, gate/up as another
                                   //   -1 = decide from the backend: the talker's pair is a win on

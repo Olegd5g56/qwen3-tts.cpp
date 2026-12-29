@@ -56,6 +56,10 @@ env_config read_env() {
     v = std::getenv("QWEN3_TTS_FRAME_BUDGET");
     c.frame_budget = !(v && v[0] == '0');
 
+    // So is the check on low-confidence end-of-speech tokens.
+    v = std::getenv("QWEN3_TTS_STOP_GATE");
+    c.stop_gate = !(v && v[0] == '0');
+
     // Step graphs are kept built and allocated unless this is switched off.
     v = std::getenv("QWEN3_TTS_GRAPH_REUSE");
     c.graph_reuse = !(v && v[0] == '0');

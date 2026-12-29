@@ -3772,6 +3772,11 @@ bool TTSTransformer::generate(const int32_t * text_tokens, int32_t n_tokens,
 
     std::vector<float> probs(cfg.codec_vocab_size);
 
+    // Below this confidence an end-of-speech token is treated as a premature one.
+    constexpr float MIN_STOP_PROB     = 0.9f;
+    constexpr int   MAX_STOPS_REFUSED = 3;
+    int n_stops_refused = 0;
+
     // Truncated RVQ: only the codebooks we predict feed back into the talker.
     const int n_active_cb = (active_codebooks_ > 0 && active_codebooks_ < cfg.n_codebooks)
                           ? active_codebooks_ : cfg.n_codebooks;
@@ -3845,8 +3850,20 @@ bool TTSTransformer::generate(const int32_t * text_tokens, int32_t n_tokens,
 
         // The two steps above are the talker's alone; the draw itself is the
         // same one the code predictor uses.
-        const int32_t next_token = sample_token(logits.data(), cfg.codec_vocab_size,
-                                                temperature, top_k, probs);
+        int32_t next_token = sample_token(logits.data(), cfg.codec_vocab_size,
+                                          temperature, top_k, probs);
+
+        // An end-of-speech drawn as a long shot cuts the last sound off, so
+        // draw again without it. Greedy decoding never gets here by luck.
+        // The cap keeps this from ever feeding a runaway (known-issues #37).
+        if (next_token == cfg.codec_eos_id && temperature > 0.0f &&
+            probs[next_token] < MIN_STOP_PROB && n_stops_refused < MAX_STOPS_REFUSED &&
+            qwen3_tts::env().stop_gate) {
+            ++n_stops_refused;
+            probs[next_token] = 0.0f;
+            std::discrete_distribution<int32_t> dist(probs.begin(), probs.end());
+            next_token = dist(rng_);
+        }
         
         if (next_token == cfg.codec_eos_id) {
             break;

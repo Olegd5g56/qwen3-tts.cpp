@@ -1371,6 +1371,53 @@ mutex first, was tried and changed nothing (three runs each way).
 
 ---
 
+<a id="37"></a>
+## 37. Some lines were cut off on their last sound
+
+**Status: fixed** 2026-12-29.
+**Severity:** audible, about one short line in ten, depending on the voice
+
+The end-of-speech token is drawn from the same distribution as the sound, so it
+can come up while the model still means to speak. One frame is 80 ms, enough to
+lose the end of a vowel. Over 64 short Russian lines (4 voices, 1.7B Q8_0,
+Vulkan, temperature 0.9), the probability of the token at the moment it was
+drawn:
+
+| ending | lines | median probability |
+|---|---|---|
+| cut: last 20 ms above -20 dB of the speech level | 8 | 0.29 |
+| the rest | 56 | 1.00 |
+
+`generate()` now redraws an end-of-speech token that had less than 90%, at most
+three times per request. The PyTorch reference has no such check;
+`QWEN3_TTS_STOP_GATE=0` restores its behaviour. The same binary with the check
+off and on, all 11 library voices, two seeds:
+
+| | cut before | cut after |
+|---|---|---|
+| 88 short lines | 8 | 3 |
+| 8 lines of 570 characters | 1 | 1 |
+
+Changed lines grew by 80-560 ms and nothing before the old end moved. No
+runaways in either arm, but 96 lines are too few to measure a rate as low as
+#11's. A 50% threshold left 2 of the first 8 cut, 90% left none.
+
+The four that remain are not this bug: the model was sure, the word is finished
+and fading, there is just no pause after it.
+
+**Ruled out:**
+
+- *How the reference clip ends.* 300 ms of silence added to four clips that end
+  abruptly changed nothing, nor did cutting the pause off one that has it.
+- *The vocoder's held-back tail.* A stream never emits its last 555 samples
+  (23 ms); they wait for a next frame. They held audible sound in 3 of the 64
+  lines, all three stopped early by the token.
+
+Whisper does not see this failure: it completes the word. Measure the level of
+the last 20 ms instead.
+
+---
+
 <a id="rough-edges"></a>
 ## Rough edges, as the list stood on 2026-12-24
 
